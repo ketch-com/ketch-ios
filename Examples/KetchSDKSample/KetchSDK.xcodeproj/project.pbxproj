@@ -23,6 +23,8 @@
 		FC81DD0C2B84BD6F00F76175 /* KetchSDK in Frameworks */ = {isa = PBXBuildFile; productRef = FC81DD0B2B84BD6F00F76175 /* KetchSDK */; };
 		FCD5B15C2D5C8991006127A1 /* SampleEventListener.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCD5B15B2D5C897F006127A1 /* SampleEventListener.swift */; };
 		FCD5B1632D5C8995006127A1 /* SampleLogging.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCD5B1642D5C8995006127A1 /* SampleLogging.swift */; };
+		FCD5B1652D5C8995006127A1 /* LoadTracer.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCD5B1662D5C8995006127A1 /* LoadTracer.swift */; };
+		FCD5B1672D5C8995006127A1 /* NetworkShaper.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCD5B1682D5C8995006127A1 /* NetworkShaper.swift */; };
 		FCD5B1712D5C8996006127A1 /* SampleInfoState.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCD5B1702D5C8996006127A1 /* SampleInfoState.swift */; };
 /* End PBXBuildFile section */
 
@@ -51,6 +53,8 @@
 		7C52FD302B7587F700888F56 /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
 		FCD5B15B2D5C897F006127A1 /* SampleEventListener.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleEventListener.swift; sourceTree = "<group>"; };
 		FCD5B1642D5C8995006127A1 /* SampleLogging.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleLogging.swift; sourceTree = "<group>"; };
+		FCD5B1662D5C8995006127A1 /* LoadTracer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoadTracer.swift; sourceTree = "<group>"; };
+		FCD5B1682D5C8995006127A1 /* NetworkShaper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkShaper.swift; sourceTree = "<group>"; };
 		FCD5B1702D5C8996006127A1 /* SampleInfoState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleInfoState.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -105,6 +109,8 @@
 				FCD5B15B2D5C897F006127A1 /* SampleEventListener.swift */,
 				FCD5B1702D5C8996006127A1 /* SampleInfoState.swift */,
 				FCD5B1642D5C8995006127A1 /* SampleLogging.swift */,
+				FCD5B1662D5C8995006127A1 /* LoadTracer.swift */,
+				FCD5B1682D5C8995006127A1 /* NetworkShaper.swift */,
 				607FACD51AFB9204008FA782 /* AppDelegate.swift */,
 				607FACDC1AFB9204008FA782 /* Images.xcassets */,
 				607FACDE1AFB9204008FA782 /* LaunchScreen.xib */,
@@ -257,6 +263,8 @@
 			files = (
 				FCD5B15C2D5C8991006127A1 /* SampleEventListener.swift in Sources */,
 				FCD5B1632D5C8995006127A1 /* SampleLogging.swift in Sources */,
+				FCD5B1652D5C8995006127A1 /* LoadTracer.swift in Sources */,
+				FCD5B1672D5C8995006127A1 /* NetworkShaper.swift in Sources */,
 				FCD5B1712D5C8996006127A1 /* SampleInfoState.swift in Sources */,
 				20DFDA302B514C9C00FB233A /* ContentView.swift in Sources */,
 				FCD5B1612D5C8994006127A1 /* DevUrlOverrides.swift in Sources */,

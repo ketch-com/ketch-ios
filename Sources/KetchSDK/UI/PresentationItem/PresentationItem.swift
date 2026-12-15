@@ -41,6 +41,7 @@ extension KetchUI {
         let item: WebExperienceItem
         let config: WebConfig
         let onEvent: ((Event) -> Void)?
+        private let webViewConfigurator: ((WKWebViewConfiguration) -> Void)?
         private let nativeStorage = NativeStorage()
         private var configuration: KetchSDK.Configuration?
         private let webNavigationHandler = WebNavigationHandler()
@@ -51,7 +52,11 @@ extension KetchUI {
         // Protocol prefixes to delete on every load
         private static let prefixesToRemove = ["IABTCF", "IABGPP", "IABUS"]
         
-        init(item: WebExperienceItem, onEvent: ((Event) -> Void)?) {
+        init(
+            item: WebExperienceItem,
+            onEvent: ((Event) -> Void)?,
+            webViewConfigurator: ((WKWebViewConfiguration) -> Void)? = nil
+        ) {
             self.item = item
             config = WebConfig(
                 orgCode: item.orgCode,
@@ -61,7 +66,8 @@ extension KetchUI {
             )
             
             self.onEvent = onEvent
-            
+            self.webViewConfigurator = webViewConfigurator
+
             // Clear keys during initialization
             clearKeysWithPrefixes()
         }
@@ -102,7 +108,11 @@ extension KetchUI {
             KetchLogger.log.debug("Params: \(config.params)")
 
             webView?.configuration.userContentController.removeAllScriptMessageHandlers()
-            webView = config.preferencesWebView(with: webHandler, nativeResolveHandler: nativeResolveHandler)
+            webView = config.preferencesWebView(
+                with: webHandler,
+                nativeResolveHandler: nativeResolveHandler,
+                configurator: webViewConfigurator
+            )
             webView?.navigationDelegate = webNavigationHandler
             webView?.uiDelegate = webNavigationHandler
             

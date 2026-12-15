@@ -35,6 +35,7 @@ public final class KetchUI: ObservableObject {
     var isTagBooted = false
     private var experienceToShow: KetchUI.WebPresentationItem.Event.Content?
     private var preloadedPresentationItem: WebPresentationItem?
+    private let webViewConfigurator: ((WKWebViewConfiguration) -> Void)?
 
     // Deferred trigger() call, fired once a cold-booted WebView's tag finishes loading.
     // internal, not private: see isTagBooted's comment above.
@@ -50,9 +51,17 @@ public final class KetchUI: ObservableObject {
     /// - Parameter ketch: Instance of Ketch that will provide request and storage services,
     /// - Parameter options: default options
     /// protocol plugins updates
-    public init(ketch: Ketch, experienceOptions options: [ExperienceOption] = []) {
+    /// - Parameter webViewConfigurator: diagnostics hook, called with each WebView configuration
+    /// (the initial load and every `reload`) before the WebView is created, e.g. to add user
+    /// scripts that trace load timing. Must not remove the SDK's own script message handlers.
+    public init(
+        ketch: Ketch,
+        experienceOptions options: [ExperienceOption] = [],
+        webViewConfigurator: ((WKWebViewConfiguration) -> Void)? = nil
+    ) {
         self.ketch = ketch
         self.options = options
+        self.webViewConfigurator = webViewConfigurator
         
         bindInput()
     }
@@ -426,7 +435,8 @@ extension KetchUI {
                 environmentCode: ketch.environmentCode,
                 advertisingIdentifiers: ketch.identities
             ),
-            onEvent: onEvent
+            onEvent: onEvent,
+            webViewConfigurator: webViewConfigurator
         )
     }
 }

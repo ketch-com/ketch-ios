@@ -32,7 +32,19 @@ struct SampleConfig {
             Ketch.Identity(key: "email", value: "test@example.com")
         ],
         apiRegion: .us
-    )
+    ).withPerfOptions()
+
+    /// `-KetchPerfFreshIdentity YES` swaps each identity value for a new UUID, so the server
+    /// has no stored consent and the banner shows on every launch.
+    private func withPerfOptions() -> SampleConfig {
+        guard PerfOptions.freshIdentity else { return self }
+        return SampleConfig(
+            organizationCode: organizationCode, propertyCode: propertyCode, environmentCode: environmentCode,
+            language: language, jurisdiction: jurisdiction, region: region,
+            identities: identities.map { Ketch.Identity(key: $0.key, value: UUID().uuidString.lowercased()) },
+            apiRegion: apiRegion
+        )
+    }
 }
 
 struct ContentView: View {
@@ -40,6 +52,7 @@ struct ContentView: View {
 
     @StateObject var ketchUI: KetchUI
     @StateObject private var info: SampleInfoState
+    @ObservedObject private var tracer = LoadTracer.shared
 
     private let listener = SampleEventListener()
 
@@ -50,15 +63,22 @@ struct ContentView: View {
         listener.info = info
         _info = StateObject(wrappedValue: info)
 
+        LoadTracer.shared.beginRun("KetchSDK.create")  // t0
         let ketch = KetchSDK.create(
             organizationCode: config.organizationCode,
             propertyCode: config.propertyCode,
             environmentCode: config.environmentCode,
             identities: config.identities
         )
+        LoadTracer.shared.mark("KetchSDK.create returned", config.identities.map { "\($0.key)=\($0.value)" }.joined(separator: ","))
 
-        let ketchUI = KetchUI(ketch: ketch, experienceOptions: [.logLevel(.trace)])
+        let ketchUI = KetchUI(
+            ketch: ketch,
+            experienceOptions: [.logLevel(.trace)],
+            webViewConfigurator: LoadTracer.shared.configure
+        )
         ketchUI.eventListener = listener
+        LoadTracer.shared.mark("KetchUI created (WebView created, page load requested)")
 
         _ketchUI = StateObject(wrappedValue: ketchUI)
     }
@@ -85,6 +105,9 @@ struct ContentView: View {
                 }
                 .padding(.top, 8)
                 .padding(.bottom, 16)
+
+                loadTimeline
+                    .padding(.bottom, 16)
 
                 Text("Preference Options")
                     .font(.title2)
@@ -123,6 +146,7 @@ struct ContentView: View {
 
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 90), spacing: 12)], alignment: .leading, spacing: 12) {
                     Button("Reload") {
+                        LoadTracer.shared.beginRun("KetchUI.reload")
                         ketchUI.reload(with: makeParameters)
                     }
 
@@ -184,6 +208,9 @@ struct ContentView: View {
         }
         .background(.white)
         .ketchView(model: $ketchUI.webPresentationItem)
+        .onReceive(ketchUI.$webPresentationItem.dropFirst()) { item in
+            LoadTracer.shared.mark(item == nil ? "SDK removed the experience view" : "SDK added the experience view")
+        }
         .onAppear {
             refreshATTStatus(logEvent: true)
         }
@@ -221,6 +248,7 @@ struct ContentView: View {
     private func showConsent() {
         var parameters = makeParameters
         parameters.append(.forceExperience(.consent))
+        LoadTracer.shared.beginRun("KetchUI.reload (force consent)")
         ketchUI.reload(with: parameters)
     }
 
@@ -237,6 +265,7 @@ struct ContentView: View {
         }
 
         parameters.append(.forceExperience(.preferences))
+        LoadTracer.shared.beginRun("KetchUI.reload (force preferences)")
         ketchUI.reload(with: parameters)
     }
 
@@ -337,6 +366,26 @@ struct ContentView: View {
 // MARK: - UI
 
 fileprivate extension ContentView {
+    var loadTimeline: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Load Timeline")
+                .font(.title2)
+            Text("Times are milliseconds since t0. \(PerfOptions.cacheDescription)")
+                .font(.footnote)
+                .foregroundStyle(Color.gray)
+                .padding(.bottom, 4)
+            ForEach(tracer.milestones) { milestone in
+                HStack {
+                    Text(milestone.name)
+                        .font(.caption)
+                    Spacer()
+                    Text(milestone.offset.map { String(format: "%.0f", $0) } ?? "—")
+                        .font(.caption.monospaced())
+                }
+            }
+        }
+    }
+
     func display(_ value: String) -> String {
         value.isEmpty ? "—" : value
     }

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Measures SDK load → banner painted in the sample app on a simulator, N times.
 #
-#   scripts/perf-run.sh [--runs N] [--cache cold|warm] [--device NAME|UDID] [--label TEXT] [--reinstall] [--no-build]
+#   scripts/perf-run.sh [--runs N] [--cache cold|warm] [--network normal|slow]
+#                       [--device NAME|UDID] [--label TEXT] [--reinstall] [--no-build]
 #
 #   --runs N       launches to measure (default 5)
 #   --cache cold   (default) every launch starts with no WebKit data: empty HTTP cache, no consent
@@ -9,7 +10,11 @@
 #                  priming launch runs right before each measured one, so boot.js, ketch-sdk.js,
 #                  config.json and ip come from disk while their Cache-Control max-age keeps them fresh. consent get/update are POSTs
 #                  and always hit the network.
+#   --network      normal (default): no added latency or bandwidth limit
+#                  slow: +300 ms per round trip and 10 Mb/s each way, applied by the app's built-in
+#                  proxy (NetworkShaper.swift), so the Mac's own network is untouched
 #   --device       simulator name or UDID (default: first booted)
+#                  (a simulated model changes screen size and iOS version, not CPU speed)
 #   --label        free text stored with each run (e.g. "baseline", "3g")
 #   --reinstall    uninstall + install before every launch, so no app process state survives
 #                  (cold only: reinstalling wipes the HTTP cache)
@@ -20,11 +25,12 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-RUNS=5 CACHE=cold DEVICE="" LABEL="" REINSTALL=0 BUILD=1
+RUNS=5 CACHE=cold NETWORK=normal DEVICE="" LABEL="" REINSTALL=0 BUILD=1
 while [ $# -gt 0 ]; do
   case "$1" in
     --runs) RUNS="$2"; shift 2 ;;
     --cache) CACHE="$2"; shift 2 ;;
+    --network) NETWORK="$2"; shift 2 ;;
     --device) DEVICE="$2"; shift 2 ;;
     --label) LABEL="$2"; shift 2 ;;
     --reinstall) REINSTALL=1; shift ;;
@@ -33,6 +39,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 case "$CACHE" in cold|warm) ;; *) echo "--cache must be cold or warm" >&2; exit 2 ;; esac
+case "$NETWORK" in normal|slow) ;; *) echo "--network must be normal or slow" >&2; exit 2 ;; esac
 if [ "$CACHE" = warm ] && [ "$REINSTALL" = 1 ]; then
   echo "--reinstall wipes the HTTP cache; it can't be combined with --cache warm" >&2; exit 2
 fi
@@ -41,18 +48,22 @@ if [ -z "$DEVICE" ]; then
   DEVICE=$(xcrun simctl list devices booted -j | python3 -c 'import json,sys; d=[x for v in json.load(sys.stdin)["devices"].values() for x in v]; print(d[0]["udid"] if d else "")')
   [ -n "$DEVICE" ] || { echo "no booted simulator; pass --device" >&2; exit 1; }
 fi
+UDID=$(xcrun simctl list devices -j | python3 -c "import json,sys; d=[x for v in json.load(sys.stdin)['devices'].values() for x in v if sys.argv[1] in (x['udid'], x['name'])]; print(d[0]['udid'] if d else '')" "$DEVICE")
+[ -n "$UDID" ] || { echo "no simulator named $DEVICE" >&2; exit 1; }
+DEVICE="$UDID"
 xcrun simctl boot "$DEVICE" 2>/dev/null || true
+xcrun simctl bootstatus "$DEVICE" >/dev/null
 
 APP="build/Build/Products/Debug-iphonesimulator/KetchSDK_Example.app"
 if [ "$BUILD" = 1 ]; then
   echo "building…"
   xcodebuild -project KetchSDK.xcodeproj -scheme KetchSDK-Example -configuration Debug \
-    -destination "platform=iOS Simulator,id=$(xcrun simctl list devices -j | python3 -c "import json,sys; d=[x for v in json.load(sys.stdin)['devices'].values() for x in v if '$DEVICE' in (x['udid'], x['name'])]; print(d[0]['udid'])")" \
+    -destination "platform=iOS Simulator,id=$DEVICE" \
     -derivedDataPath build -quiet build
 fi
 BUNDLE=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")
 
-OUT="perf-results/$(date +%Y%m%d-%H%M%S)-$CACHE${LABEL:+-$LABEL}"
+OUT="perf-results/$(date +%Y%m%d-%H%M%S)-$CACHE-$NETWORK${LABEL:+-$LABEL}"
 mkdir -p "$OUT"
 
 # One launch: waits for the tracer's summary, then keeps (or drops) its JSON timeline.
@@ -65,7 +76,7 @@ launch() { # $1 = log path, $2 = keep JSON (1|0), $3 = label
   # Drop timelines left by launches outside this script.
   rm -rf "$(xcrun simctl get_app_container "$DEVICE" "$BUNDLE" data 2>/dev/null)/Documents/ketch-perf"
   xcrun simctl launch --console-pty "$DEVICE" "$BUNDLE" \
-    -KetchPerfCache "$CACHE" -KetchPerfFreshIdentity YES -KetchPerfLabel "$label" > "$log" 2>&1 &
+    -KetchPerfCache "$CACHE" -KetchPerfNetwork "$NETWORK" -KetchPerfFreshIdentity YES -KetchPerfLabel "$label" > "$log" 2>&1 &
   pid=$!
   for _ in $(seq 1 180); do
     grep -q "===== end run" "$log" 2>/dev/null && break
@@ -91,7 +102,8 @@ for i in $(seq 1 "$RUNS"); do
   fi
   [ "$CACHE" = warm ] && launch "$OUT/prime-$i.log" 0 "prime"
   launch "$OUT/run-$i.log" 1 "${LABEL:-$CACHE}"
-  painted=$(tr -d '\r' < "$OUT/run-$i.log" | grep -m1 -E '\]   banner visible' | awk '{print $NF}')
+  painted=$(tr -d '\r' < "$OUT/run-$i.log" | grep -m1 -E '\]   banner visible' | awk '{print $NF}' || true)
+  grep -q "===== end run" "$OUT/run-$i.log" || echo "run $i: no summary (app exited or timed out); see $OUT/run-$i.log" >&2
   echo "run $i: banner visible at ${painted:-—} ms, WebKit received $(cat "$OUT/run-$i.bytes" 2>/dev/null || echo '?') bytes"
 done
 
@@ -105,10 +117,11 @@ def received(i):
 if not runs:
     sys.exit("no JSON timelines found")
 names = [m["name"] for m in runs[0]["milestones"]]
-print(f"\n{len(runs)} runs — {runs[0]['device']} — {out}")
+r0 = runs[0]
+print(f"\n{len(runs)} runs — {r0['device']} — {r0.get('network', '?')} network, {r0.get('cache', '?')} cache — {out}")
 print(f"{'milestone (ms from t0)':32}" + "".join(f"{'#'+str(i+1):>8}" for i in range(len(runs))) + f"{'median':>9}")
 for name in names:
-    vals = [next((m["ms"] for m in r["milestones"] if m["name"] == name), None) for r in runs]
+    vals = [next((m.get("ms") for m in r["milestones"] if m["name"] == name), None) for r in runs]
     present = [v for v in vals if v is not None]
     med = f"{statistics.median(present):9.0f}" if present else f"{'—':>9}"
     print(f"{name:32}" + "".join(f"{v:8.0f}" if v is not None else f"{'—':>8}" for v in vals) + med)

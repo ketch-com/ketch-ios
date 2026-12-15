@@ -95,7 +95,11 @@ struct WebConfig {
         return Array(defaultQuery.values)
     }
 
-    func preferencesWebView(with webHandler: WebHandler, nativeResolveHandler: NativeResolveHandler) -> WKWebView {
+    func preferencesWebView(
+        with webHandler: WebHandler,
+        nativeResolveHandler: NativeResolveHandler,
+        configurator: ((WKWebViewConfiguration) -> Void)? = nil
+    ) -> WKWebView {
         let preferences = WKWebpagePreferences()
         preferences.allowsContentJavaScript = true
 
@@ -111,6 +115,8 @@ struct WebConfig {
             contentWorld: .page,
             name: NativeResolveHandler.messageName
         )
+
+        configurator?(configuration)
 
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.backgroundColor = .clear

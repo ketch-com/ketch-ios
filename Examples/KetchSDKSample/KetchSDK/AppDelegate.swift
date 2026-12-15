@@ -10,8 +10,9 @@ import WebKit
 
 @main
 struct MyApplication: App {
-    /// With `-KetchPerfCache cold|warm`, the SDK starts only after WebKit data is cleared.
-    @State private var webDataReady = PerfOptions.websiteDataTypesToRemove.isEmpty
+    /// The SDK starts only after the network shaper is listening and, with
+    /// `-KetchPerfCache cold|warm`, WebKit data is cleared.
+    @State private var ready = false
 
     init() {
         LoadTracer.shared.mark("app started (App.init)")
@@ -19,14 +20,17 @@ struct MyApplication: App {
 
     var body: some Scene {
         WindowGroup {
-            if webDataReady {
+            if ready {
                 ContentView()
             } else {
                 Color.white.task {
-                    let store = WKWebsiteDataStore.default()
-                    await store.removeData(ofTypes: PerfOptions.websiteDataTypesToRemove, modifiedSince: .distantPast)
-                    print("[KetchPerf] cleared WebKit data (\(PerfOptions.cache?.rawValue ?? "none") cache mode)")
-                    webDataReady = true
+                    await NetworkShaper.shared.start()
+                    let types = PerfOptions.websiteDataTypesToRemove
+                    if !types.isEmpty {
+                        await WKWebsiteDataStore.default().removeData(ofTypes: types, modifiedSince: .distantPast)
+                        print("[KetchPerf] cleared WebKit data (\(PerfOptions.cache?.rawValue ?? "none") cache mode)")
+                    }
+                    ready = true
                 }
             }
         }

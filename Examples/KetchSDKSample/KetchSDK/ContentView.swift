@@ -5,6 +5,7 @@
 
 import SwiftUI
 import KetchSDK
+import WebKit
 #if canImport(AppTrackingTransparency)
 import AppTrackingTransparency
 #endif
@@ -53,6 +54,9 @@ struct ContentView: View {
     @StateObject var ketchUI: KetchUI
     @StateObject private var info: SampleInfoState
     @ObservedObject private var tracer = LoadTracer.shared
+    @ObservedObject private var shaper = NetworkShaper.shared
+    /// Identities sent on reload; a load test started in the app replaces them with fresh ones.
+    @State private var runIdentities = SampleConfig.default.identities
 
     private let listener = SampleEventListener()
 
@@ -75,7 +79,10 @@ struct ContentView: View {
         let ketchUI = KetchUI(
             ketch: ketch,
             experienceOptions: [.logLevel(.trace)],
-            webViewConfigurator: LoadTracer.shared.configure
+            webViewConfigurator: { configuration in
+                LoadTracer.shared.configure(configuration)
+                NetworkShaper.shared.configure(configuration)
+            }
         )
         ketchUI.eventListener = listener
         LoadTracer.shared.mark("KetchUI created (WebView created, page load requested)")
@@ -105,6 +112,9 @@ struct ContentView: View {
                 }
                 .padding(.top, 8)
                 .padding(.bottom, 16)
+
+                loadTest
+                    .padding(.bottom, 16)
 
                 loadTimeline
                     .padding(.bottom, 16)
@@ -216,7 +226,9 @@ struct ContentView: View {
         }
     }
 
-    var makeParameters: [KetchUI.ExperienceOption] {
+    var makeParameters: [KetchUI.ExperienceOption] { parameters(identities: runIdentities) }
+
+    func parameters(identities: [Ketch.Identity]) -> [KetchUI.ExperienceOption] {
         var parameters = [KetchUI.ExperienceOption]()
 
         parameters.append(.organizationCode(config.organizationCode))
@@ -234,7 +246,7 @@ struct ContentView: View {
 
         parameters.append(.ketchURL(config.apiRegion.urlString))
 
-        config.identities.forEach { identity in
+        identities.forEach { identity in
             parameters.append(.identity(identity))
         }
 
@@ -243,6 +255,22 @@ struct ContentView: View {
         }
 
         return parameters
+    }
+
+    /// Reloads the SDK as a first visit under `profile`: WebKit data cleared for the cache mode
+    /// and new identity values, so the server has no stored consent and the banner shows.
+    private func runLoadTest(_ profile: NetworkProfile) {
+        shaper.profile = profile
+        let cache = PerfOptions.rerunCache
+        let identities = config.identities.map { Ketch.Identity(key: $0.key, value: UUID().uuidString.lowercased()) }
+        runIdentities = identities
+        shaper.closeConnections()
+        Task { @MainActor in
+            await WKWebsiteDataStore.default().removeData(ofTypes: PerfOptions.websiteDataTypes(toRemoveFor: cache),
+                                                          modifiedSince: .distantPast)
+            LoadTracer.shared.beginRun("KetchUI.reload (\(profile.title) network)", cache: cache)
+            ketchUI.reload(with: parameters(identities: identities))
+        }
     }
 
     private func showConsent() {
@@ -366,11 +394,39 @@ struct ContentView: View {
 // MARK: - UI
 
 fileprivate extension ContentView {
+    var loadTest: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Load Test")
+                .font(.title2)
+            Picker("Network", selection: Binding(get: { shaper.profile }, set: { runLoadTest($0) })) {
+                ForEach(NetworkProfile.allCases) { profile in
+                    Text(profile.title).tag(profile)
+                }
+            }
+            .pickerStyle(.segmented)
+            .disabled(!shaper.isSupported)
+
+            infoRow("Device", PerfOptions.deviceDescription)
+            infoRow("Meant for", shaper.profile.intendedDevice)
+            infoRow("Latency", shaper.profile.latencyDescription)
+            infoRow("Bandwidth", shaper.profile.bandwidthDescription)
+            if !shaper.isSupported {
+                Text("Network shaping needs iOS 17 or later; loads here use the device's own network.")
+                    .font(.footnote)
+                    .foregroundStyle(Color.gray)
+            }
+            Button("Run Again") {
+                runLoadTest(shaper.profile)
+            }
+            .padding(.vertical, 4)
+        }
+    }
+
     var loadTimeline: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Load Timeline")
                 .font(.title2)
-            Text("Times are milliseconds since t0. \(PerfOptions.cacheDescription)")
+            Text("Times are milliseconds since t0. \(PerfOptions.cacheDescription(tracer.runCache))")
                 .font(.footnote)
                 .foregroundStyle(Color.gray)
                 .padding(.bottom, 4)

@@ -31,22 +31,33 @@ enum PerfOptions {
     /// `-KetchPerfCache cold|warm`; nil leaves WebKit data as the last launch left it.
     static var cache: CacheMode? { UserDefaults.standard.string(forKey: "KetchPerfCache").flatMap(CacheMode.init) }
 
-    /// One line for the on-screen timeline saying what the cache held at launch.
-    static var cacheDescription: String {
-        switch cache {
+    /// Cache mode for a load started from inside the app: the launch mode, else cold.
+    static var rerunCache: CacheMode { cache ?? .cold }
+
+    /// One line for the on-screen timeline saying what the cache held when the run started.
+    static func cacheDescription(_ mode: CacheMode?) -> String {
+        switch mode {
         case .cold: return "No caching."
         case .warm: return "Warm cache: cacheable files served from disk."
         case nil: return "Cache not cleared: files may come from disk."
         }
     }
 
-    static var websiteDataTypesToRemove: Set<String> {
+    static var websiteDataTypesToRemove: Set<String> { websiteDataTypes(toRemoveFor: cache) }
+
+    static func websiteDataTypes(toRemoveFor mode: CacheMode?) -> Set<String> {
         let all = WKWebsiteDataStore.allWebsiteDataTypes()
-        switch cache {
+        switch mode {
         case .cold: return all
         case .warm: return all.subtracting([WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache])
         case nil: return []
         }
+    }
+
+    /// The device the app runs on; in the simulator, the simulated device's name.
+    static var deviceDescription: String {
+        let name = ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? UIDevice.current.name
+        return "\(name), iOS \(UIDevice.current.systemVersion)"
     }
     /// Replace every configured identity value with a new UUID so the server has no stored consent.
     static var freshIdentity: Bool { UserDefaults.standard.bool(forKey: "KetchPerfFreshIdentity") }
@@ -79,6 +90,9 @@ final class LoadTracer: NSObject, ObservableObject {
     @Published private(set) var entries: [Entry] = []
     @Published private(set) var milestones: [Milestone] = []
     @Published private(set) var runNumber = 0
+    /// Cache mode and network profile the current run started with.
+    @Published private(set) var runCache: PerfOptions.CacheMode? = PerfOptions.cache
+    @Published private(set) var runNetwork: NetworkProfile = .launchDefault
 
     private(set) var t0: Double = 0
     /// Process-level marks recorded before the first run (e.g. app.init); kept in run 1.
@@ -99,11 +113,14 @@ final class LoadTracer: NSObject, ObservableObject {
     // MARK: - Run lifecycle
 
     /// Starts a new timeline. Call immediately before `KetchSDK.create` or `KetchUI.reload`.
-    func beginRun(_ reason: String) {
+    func beginRun(_ reason: String, cache: PerfOptions.CacheMode? = PerfOptions.cache) {
+        let network = NetworkShaper.shared.profile
         onMain {
             self.timeoutWork?.cancel()
             self.runNumber += 1
             self.runReason = reason
+            self.runCache = cache
+            self.runNetwork = network
             self.t0 = Self.nowMs()
             self.entries = []
             self.fetches = [:]
@@ -228,8 +245,10 @@ final class LoadTracer: NSObject, ObservableObject {
 
         let sorted = entries.sorted { $0.t < $1.t }
         var lines: [String] = []
-        let device = "\(UIDevice.current.model) iOS \(UIDevice.current.systemVersion) \(Self.machineName())"
+        let device = "\(PerfOptions.deviceDescription) (\(Self.machineName()))"
+        let conditions = "\(runNetwork.title) network (latency \(runNetwork.latencyDescription), bandwidth \(runNetwork.bandwidthDescription)), cache \(runCache?.rawValue ?? "not cleared")"
         lines.append("===== run \(runNumber): \(runReason)\(PerfOptions.label.isEmpty ? "" : " [\(PerfOptions.label)]") — \(device) =====")
+        lines.append("conditions: \(conditions)")
         lines.append(pad("start", 9) + " " + pad("end", 7) + " " + pad("took", 7) + "  "
                      + pad("source", 8, right: true) + "  what happened   (all ms; start/end from t0)")
         for entry in sorted {
@@ -310,6 +329,8 @@ final class LoadTracer: NSObject, ObservableObject {
             let reason: String
             let label: String
             let device: String
+            let network: String
+            let cache: String
             let t0: Double
             let note: String?
             let entries: [Entry]
@@ -319,7 +340,7 @@ final class LoadTracer: NSObject, ObservableObject {
         struct MilestoneValue: Codable { let name: String; let ms: Double? }
         let milestones = computeMilestones().map { MilestoneValue(name: $0.name, ms: $0.offset) }
         let file = RunFile(run: runNumber, reason: runReason, label: PerfOptions.label, device: device,
-                           t0: t0, note: note, entries: sorted, milestones: milestones)
+                           network: runNetwork.rawValue, cache: runCache?.rawValue ?? "not cleared", t0: t0, note: note, entries: sorted, milestones: milestones)
         do {
             let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("ketch-perf")
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
